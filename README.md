@@ -1,6 +1,11 @@
 # approval-gated-actions
 
-A lightweight, zero-runtime-dependency TypeScript library providing an approval gate, idempotency guard, read-back verifier, token-scoped MCP tool guard, and append-only audit trail for LLM agent and automation write actions.
+[![CI](https://img.shields.io/github/actions/workflow/status/yoitao-ai/approval-gated-actions/ci.yml?branch=main&label=CI)](https://github.com/yoitao-ai/approval-gated-actions/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0B7A64.svg)](./LICENSE)
+
+A lightweight, zero-runtime-dependency TypeScript reference library providing an approval gate, idempotency guard, read-back verifier, token-scoped MCP tool guard, and append-only audit trail for LLM agent and automation write actions.
+
+> **Reference implementation — not published to npm.** Clone this repository to run the test suite and examples, or embed and adapt the source directly in your project.
 
 ## Why This Exists
 
@@ -9,7 +14,7 @@ When an LLM agent or automated workflow mutates an operational system (inventory
 1. **Unreviewed side effects**: Tool calls execute directly before a human reviewer inspects the exact `before -> after` diff.
 2. **Duplicate execution under retries**: Network timeouts, queue redeliveries, or parallel tool invocations replay the same mutation twice.
 3. **Post-approval drift or tampering**: The payload executed later differs from what was approved, or concurrent writes leave the target system in a different state than expected.
-4. **Missing provenance**: Post-incident review lacks a tamper-evident, ordered trail linking who proposed a change, who approved it, what hash was executed, and what the target system contained afterward.
+4. **Missing provenance**: Post-incident review lacks an append-only, ordered trail linking who proposed a change, who approved it, what hash was executed, and what the target system contained afterward.
 
 `approval-gated-actions` isolates these invariants behind a small, framework-agnostic state machine and storage contract.
 
@@ -28,7 +33,7 @@ stateDiagram-v2
     executed --> executed : repeat execute() returns cached immutable receipt
 ```
 
-## Core Guarantees
+## Core Behaviors (Covered by Tests)
 
 - **Strict approval gating**: `execute()` blocks `pending`, `rejected`, `expired`, and `failed` proposals with typed errors (`ApprovalRequiredError`, `ProposalExpiredError`).
 - **Separation of duties**: Self-approval (`actor.id === proposal.submittedBy`) throws `SelfApprovalNotAllowedError`; unauthorized reviewers throw `UnauthorizedApproverError`; empty rejection reasons throw `RejectionReasonRequiredError`.
@@ -42,6 +47,8 @@ stateDiagram-v2
 Requires Node.js `>=20`.
 
 ```bash
+git clone https://github.com/yoitao-ai/approval-gated-actions.git
+cd approval-gated-actions
 npm install
 npm test
 npm run example:inventory
