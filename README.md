@@ -166,6 +166,19 @@ guard.registerWriteTool({
 
 See [examples/inventory-sync.ts](./examples/inventory-sync.ts) and [examples/mcp-tool-guard.ts](./examples/mcp-tool-guard.ts) for complete runnable workflows using fictional data (`Northwind Supply`, `SKU-1001`..`SKU-1006`) inside an in-memory sandbox.
 
+## Synthetic Sales Approval Demo
+
+A self-contained CLI demo with two synthetic sales rows (`sale-001`, `sale-002`; all customers and amounts are made up). It shows per-row approval bound to a content hash, intent recorded before the write, read-back before and after the write, and recovery after a real `SIGKILL` between the target write and the receipt — without a duplicate write. The "target system" is a local JSON file; there are no network calls.
+
+```bash
+npm ci
+npm run build
+npm run demo:sales:replay   # deterministic scenario incl. a real kill -9; exits non-zero on any mismatch
+npm run verify:clean        # optional: fresh temp copy -> npm ci -> typecheck -> test -> build -> replay -> pack -> install tarball
+```
+
+Details and limitations (in Chinese): [`docs/SALES_DEMO.md`](./docs/SALES_DEMO.md).
+
 ## PostgreSQL Reference Store
 
 `PostgresApprovalStore` pairs with [sql/schema.sql](./sql/schema.sql) and accepts a minimal `PgQueryable` adapter (`query(sql, params)` plus optional `transaction(fn)`), keeping the core package free of database driver lock-in:
