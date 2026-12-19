@@ -25,9 +25,9 @@ function isExpired(expiresAt: string | undefined, now: string): boolean {
  * external mutation cannot corrupt store state.
  */
 export class InMemoryApprovalStore implements ApprovalStore {
-  private readonly proposalsById = new Map<string, ActionProposal>();
-  private readonly idByIdempotencyKey = new Map<string, string>();
-  private readonly auditByProposalId = new Map<string, AuditEvent[]>();
+  protected readonly proposalsById = new Map<string, ActionProposal>();
+  protected readonly idByIdempotencyKey = new Map<string, string>();
+  protected readonly auditByProposalId = new Map<string, AuditEvent[]>();
 
   async createProposal(
     proposal: ActionProposal,

@@ -1,6 +1,7 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { computePayloadHash } from '../hash.js';
+import { writeJsonAtomic as save } from '../stores/json-file.js';
 
 // 本演示只支持单进程顺序操作；目标系统与本地记录是两个独立文件。
 export interface SalesAction {
@@ -28,13 +29,6 @@ export interface Executor {
   write(action: SalesAction, hash: string): void;
 }
 
-function save(path: string, value: unknown): void {
-  const temp = `${path}.tmp`;
-  const fd = openSync(temp, 'w', 0o600);
-  try { writeFileSync(fd, JSON.stringify(value, null, 2) + '\n'); fsyncSync(fd); }
-  finally { closeSync(fd); }
-  renameSync(temp, path);
-}
 function read<T>(path: string): T { return JSON.parse(readFileSync(path, 'utf8')) as T; }
 function journalPath(dir: string): string { return join(dir, 'journal.json'); }
 function targetPath(dir: string): string { return join(dir, 'fake-target.json'); }
