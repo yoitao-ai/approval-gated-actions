@@ -1,0 +1,27 @@
+{
+  "name": "approval-gated-actions-timeline",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Timeline page for the agent harness sample task. Separate package; not part of the core library.",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/instrument-serif": "5.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "8.4.4"
+  }
+}
