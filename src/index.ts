@@ -14,6 +14,7 @@ export {
   ProposalNotFoundError,
   RejectionReasonRequiredError,
   SelfApprovalNotAllowedError,
+  TaskVersionConflictError,
   UnauthorizedApproverError,
   UnauthorizedScopeError,
 } from './errors.js';
@@ -26,6 +27,7 @@ export {
 } from './hash.js';
 
 export { InMemoryApprovalStore } from './stores/in-memory.js';
+export { JsonFileApprovalStore } from './stores/json-file.js';
 
 export {
   PostgresApprovalStore,
@@ -80,3 +82,36 @@ export type {
   ReadBackVerifier,
   VerificationStatus,
 } from './types.js';
+
+export {
+  DEFAULT_RETRY_POLICY,
+  TaskRunner,
+  type RetryPolicy,
+  type TaskRunnerOptions,
+} from './harness/runner.js';
+export {
+  DEFAULT_CONTEXT_BUDGET,
+  createLlmSummarizer,
+  type ContextBudget,
+} from './harness/context.js';
+export { InMemoryTaskStore, JsonFileTaskStore, PostgresTaskStore } from './harness/task-stores.js';
+export { ScriptedLlmClient, type ScriptedReply } from './harness/scripted-llm.js';
+export type {
+  HarnessTool,
+  LlmClient,
+  LlmPurpose,
+  LlmRequest,
+  PlannedStep,
+  ReadTool,
+  Step,
+  StepStatus,
+  StepWrite,
+  Summarizer,
+  TaskState,
+  TaskStatus,
+  TaskStore,
+  TimelineEvent,
+  TimelineEventType,
+  WriteIntent,
+  WriteTool,
+} from './harness/types.js';

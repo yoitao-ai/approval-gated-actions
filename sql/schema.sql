@@ -63,3 +63,13 @@ CREATE TRIGGER trg_approval_audit_events_append_only
 BEFORE UPDATE OR DELETE ON approval_audit_events
 FOR EACH ROW
 EXECUTE FUNCTION prevent_approval_audit_mutation();
+
+-- Agent harness task documents (PostgresTaskStore). One row per task; the full state,
+-- including the append-only timeline, lives in `state`. `version` backs the stale-writer check.
+CREATE TABLE IF NOT EXISTS harness_tasks (
+  id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL CHECK (version >= 1),
+  status TEXT NOT NULL CHECK (status IN ('running', 'awaiting_approval', 'completed', 'failed')),
+  state JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);

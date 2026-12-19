@@ -17,6 +17,7 @@ npm run example:inventory > example-inventory.log || { cat example-inventory.log
 npm run example:mcp > example-mcp.log || { cat example-mcp.log; exit 1; }
 echo "examples OK"
 npm run demo:sales:replay
+npm run demo:harness
 echo "## 发行包内容检查（白名单）"; npm pack --json --silent > pack.json
 node -e '
 const p=require("./pack.json")[0];const f=p.files.map(x=>x.path);

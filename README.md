@@ -3,7 +3,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/yoitao-ai/approval-gated-actions/ci.yml?branch=main&label=CI)](https://github.com/yoitao-ai/approval-gated-actions/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0B7A64.svg)](./LICENSE)
 
-A lightweight, zero-runtime-dependency TypeScript reference library providing an approval gate, idempotency guard, read-back verifier, token-scoped MCP tool guard, and append-only audit trail for LLM agent and automation write actions.
+A lightweight, zero-runtime-dependency TypeScript reference library providing an approval gate, idempotency guard, read-back verifier, token-scoped MCP tool guard, and append-only audit trail for LLM agent and automation write actions, plus a small persistent agent loop ([Agent Harness](#agent-harness)) that plans, retries, replans, compacts its context and resumes after a crash.
 
 > **Reference implementation — not published to npm.** Clone this repository to run the test suite and examples, or embed and adapt the source directly in your project.
 
@@ -53,6 +53,7 @@ npm install
 npm test
 npm run example:inventory
 npm run example:mcp
+npm run build && npm run demo:harness
 ```
 
 Additional verification scripts:
@@ -178,6 +179,162 @@ npm run verify:clean        # optional: fresh temp copy -> npm ci -> typecheck -
 ```
 
 Details and limitations (in Chinese): [`docs/SALES_DEMO.md`](./docs/SALES_DEMO.md).
+
+## Agent Harness
+
+`TaskRunner` is a small, persistent agent loop built on the gate. It asks a model for a plan, runs one step at a time, records what each step observed, and asks the model again when the plan runs out. Write steps go through `ApprovalGate`, so a write still needs a human approval of the exact payload, and a step whose write already executed gets the stored receipt back instead of a second tool call (the idempotency key is `taskId:stepId`).
+
+The model sits behind a one-method interface, `LlmClient.complete({ purpose, system, prompt })`. The library ships `ScriptedLlmClient`, a deterministic stand-in used by the tests, the replay script and the timeline page, so the tests, the replay script and the timeline page run offline with no API key. Wrap your provider SDK behind `LlmClient` in the application layer; the core package keeps zero runtime dependencies.
+
+```ts
+import {
+  ApprovalGate,
+  JsonFileApprovalStore,
+  JsonFileTaskStore,
+  TaskRunner,
+  type LlmClient,
+} from 'approval-gated-actions';
+
+const llm: LlmClient = { complete: async (req) => callYourModel(req.system, req.prompt) };
+
+const runner = new TaskRunner({
+  gate: new ApprovalGate({ store: new JsonFileApprovalStore('.state/approvals.json') }),
+  store: new JsonFileTaskStore('.state/tasks'),
+  llm,
+  tools: [readStockTool, setStockTool], // ReadTool runs directly, WriteTool goes through the gate
+  retry: { maxAttempts: 3, initialDelayMs: 200, multiplier: 2, maxDelayMs: 5_000 },
+  maxReplans: 2,
+  context: { maxChars: 4_000, keepRecent: 3 },
+});
+
+await runner.create('Apply the cycle count for SKU-1001', 'task-cycle-count');
+let task = await runner.run('task-cycle-count'); // stops at 'awaiting_approval' for each write
+// ...a reviewer calls gate.approve(proposalId, reviewer)...
+task = await runner.run('task-cycle-count'); // continues; also the call to make after a crash
+```
+
+### Task and step states
+
+```mermaid
+stateDiagram-v2
+    [*] --> running : create() then run()
+    running --> running : plan or continue round adds steps
+    running --> running : step succeeded, next step
+    running --> awaiting_approval : write step proposal is pending
+    awaiting_approval --> running : run() after the proposal is decided
+    running --> running : step failed after retries, replan (replans < maxReplans)
+    running --> running : process died, run() resumes from the last checkpoint
+    running --> completed : model returns {"steps": []}
+    running --> failed : replan limit used up, planning limit, invalid model reply, or write outcome unknown
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending : added by plan or replan
+    pending --> running : read step
+    pending --> awaiting_approval : write step, gate.propose()
+    awaiting_approval --> running : proposal approved, gate.execute()
+    awaiting_approval --> failed : rejected or expired
+    running --> running : attempt threw, back off, retry
+    running --> succeeded : tool returned (writes: read-back verified or skipped)
+    running --> failed : retries exhausted, or read-back mismatch
+    pending --> superseded : dropped by a replan
+```
+
+How the pieces fit:
+
+- **Loop.** Model purposes are `plan`, `continue` (plan ran out, add steps or return none), `replan` and `summarize`. Replies are parsed as `{"steps":[{"tool","input","description"}]}`; a step that names a tool the runner does not have fails the task instead of running. `maxPlanRounds` caps plan plus continue rounds.
+- **Persistence.** The whole task document (steps, counters, context, timeline) is saved after each transition through a `TaskStore`: `InMemoryTaskStore`, `JsonFileTaskStore` (one file per task, temp file + fsync + rename) or `PostgresTaskStore` (one JSONB row, table in `sql/schema.sql`). Each save must be exactly one version ahead of the stored one, otherwise it throws `TaskVersionConflictError`. For cross-process recovery the approval state must be durable too: `JsonFileApprovalStore` keeps the in-memory semantics and rewrites a JSON file after each mutation, or use `PostgresApprovalStore`.
+- **Retry.** A failing tool call is retried with exponential backoff (`initialDelayMs * multiplier^(attempt-1)`, capped at `maxDelayMs`) up to `maxAttempts`. For writes, the retries run inside one `gate.execute()` call, so one approval covers all attempts of that step. A read-back mismatch is not retried, because the write already happened.
+- **Replan.** When retries are exhausted (or a proposal is rejected or expires), the model gets the failure reason and the pending steps, and its reply replaces them. After `maxReplans` replans the next failure sets the task to `failed`, with the reason in `failureReason` and a `task.failed` timeline event.
+- **Compaction.** Before each model call, if the verbatim history of finished steps is over `maxChars`, the older ones are passed to the `Summarizer` (by default the same `LlmClient` with purpose `summarize`) and the last `keepRecent` stay verbatim. Executed writes (proposal id, payload hash, approver, read-back status) and failure reasons are rendered from the step records into each prompt, so they do not depend on what the summary says. Compaction only changes the prompt; the stored steps and the timeline keep the full record.
+
+### Crash recovery replay
+
+`scripts/demo-harness.sh` runs a sample restock task (sandbox inventory file, scripted model, auto-approval by a sample reviewer), `kill -9`s the process after step-4's write and receipt are saved but before the task checkpoint, restarts it, and fails unless each SKU was written exactly once.
+
+```bash
+npm ci && npm run build
+npm run demo:harness
+```
+
+Output from one run (full log: [docs/harness-crash-demo.log](./docs/harness-crash-demo.log)):
+
+```text
+#16 step.started step-4 tool="set_stock" replayed=false
+#17 step.retry step-4 attempt=1 error="warehouse API timeout for SKU-1002" delayMs=50
+#18 step.retry step-4 attempt=2 error="warehouse API timeout for SKU-1002" delayMs=100
+PAUSED_BEFORE_CHECKPOINT step-4 (write and receipt saved, task checkpoint not saved)
+process killed, exit code 137
+
+== 3. State on disk after the crash
+status=running steps=step-1:succeeded,step-2:succeeded,step-3:succeeded,step-4:running,step-5:pending
+stock={"SKU-1001":50,"SKU-1002":20,"SKU-1003":31} writes=[{"sku":"SKU-1001","quantity":50},{"sku":"SKU-1002","quantity":20}]
+
+== 4. Restart: the runner resumes from the last checkpoint
+#19 task.resumed step-4 previousStatus="running"
+#20 step.started step-4 tool="set_stock" replayed=true
+#21 readback.checked step-4 status="verified"
+#22 step.succeeded step-4 replayed=true
+...
+#29 step.failed step-5 attempts=3 reason="SKU-1003 target 75 exceeds bin capacity 60"
+#30 context.compacted stepIds=["step-1","step-2","step-3"] beforeChars=580 afterChars=242
+#31 replan.created step-5 round=1 supersededStepIds=[] stepIds=["step-6"]
+...
+== 5. Final check: one write per SKU
+stock={"SKU-1001":50,"SKU-1002":20,"SKU-1003":60} writes=[{"sku":"SKU-1001","quantity":50},{"sku":"SKU-1002","quantity":20},{"sku":"SKU-1003","quantity":60}]
+OK: crash after the step-4 write was recovered without a second write
+```
+
+On restart, step-4 is proposed again with the same idempotency key, the gate returns the proposal that already executed, and `gate.execute()` hands back its stored receipt without calling the tool.
+
+### Timeline page
+
+`ui/` is a separate React + TypeScript + Vite + Tailwind package (its dependencies do not touch the core library). It reads one task through a small `node:http` server and shows the plan, retries, replans, compaction, approvals and read-back results, with buttons to approve the pending write and to resume from the last checkpoint.
+
+```bash
+npm run build
+(cd ui && npm ci && npm run build)
+node dist/demo/harness-server.js .harness-state --static ui/dist   # http://127.0.0.1:4318
+# or, with hot reload: run the server without --static, then `cd ui && npm run dev`
+```
+
+| Timeline overview | Failure, retries and replan | After resuming from a checkpoint |
+| --- | --- | --- |
+| ![Timeline overview](./docs/images/timeline-overview.png) | ![Failure and replan](./docs/images/timeline-failure-replan.png) | ![After resume](./docs/images/timeline-after-resume.png) |
+
+The third screenshot was taken on a task killed with `kill -9` before step-4's checkpoint: after **Resume from checkpoint**, step-4 completes from its saved receipt, the sandbox still shows one write for SKU-1002, and the run stops at step-5's approval.
+
+### Covered by tests
+
+| Behavior | Test |
+| --- | --- |
+| Plan, read, pause for approval, write, observe, continue; gate audit trail per write | `tests/harness/loop.test.ts` |
+| Rejected proposal fails the step and triggers a replan with no write | `tests/harness/loop.test.ts` |
+| Unknown tool in a model reply and the plan-round limit fail the task with `task.failed` | `tests/harness/loop.test.ts` |
+| Retry count, backoff delays and cap; one approval for all attempts of a write | `tests/harness/retry-replan.test.ts` |
+| Replan replaces pending steps and sees the failure reason; replan limit sets `failed` and writes `task.failed` | `tests/harness/retry-replan.test.ts` |
+| Read-back mismatch is not retried | `tests/harness/retry-replan.test.ts` |
+| Crash between executed write and checkpoint resumes without a second write (in-process and real `SIGKILL`) | `tests/harness/recovery.test.ts` |
+| Checkpointed steps are not run again after a crash | `tests/harness/recovery.test.ts` |
+| A proposal left `executing` by a dead run fails the task instead of writing or replanning | `tests/harness/recovery.test.ts` |
+| Compaction with a lossy summarizer keeps the write hashes, the failure reasons and the last N steps; timeline is untouched | `tests/harness/compaction.test.ts` |
+| Default summarizer uses the injected model and chains the previous summary | `tests/harness/compaction.test.ts` |
+| Version check on all three task stores; JSON approval store reload; task id path check | `tests/harness/stores.test.ts` |
+| Timeline server resume and approve endpoints; static files stay inside their root | `tests/harness/server.test.ts` |
+
+### Not covered, by design or not yet
+
+- **One step at a time.** No parallel steps and no step dependencies beyond list order.
+- **No distributed lock.** Run one runner per task. The version check rejects a stale writer; in PostgreSQL it is atomic, in `JsonFileTaskStore` it is read-then-write and does not stop two processes saving at the same instant.
+- **Crash inside a write.** If the process dies while a tool's `apply()` runs, the proposal stays `executing` and the next run fails the task with "write outcome unknown". Reconciling the target (read it, then decide) is left to an operator; the harness does not guess.
+- **All tool errors are retried.** There is no retryable/permanent classification yet.
+- **Character budget, not tokens.** `maxChars` is a proxy; there is no tokenizer.
+- **Summaries are not checked.** The facts block is what the harness guarantees to keep; the summary text is whatever the summarizer returns.
+- **Stable write intents.** On resume, `propose()` must produce the same payload, target and `afterState` for the same input, or the gate raises `IdempotencyConflictError` and the step fails.
+- **Model output.** Only `ScriptedLlmClient` ships. Prompts have not been tuned against a hosted model, and the number of steps per reply is not capped (only rounds are).
+- **Storage.** `PostgresTaskStore` is tested against a fake query adapter, not a live PostgreSQL. `JsonFileApprovalStore` rewrites one file per mutation and is meant for a single local process.
+- **Timeline page.** Local only, no authentication, and the server drives the sample task only.
 
 ## PostgreSQL Reference Store
 

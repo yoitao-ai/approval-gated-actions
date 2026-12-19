@@ -148,3 +148,17 @@ export class UnauthorizedScopeError extends ApprovalGateError {
     this.grantedScopes = grantedScopes;
   }
 }
+
+export class TaskVersionConflictError extends ApprovalGateError {
+  readonly taskId: string;
+  readonly expectedVersion: number;
+
+  constructor(taskId: string, expectedVersion: number) {
+    super(
+      'TASK_VERSION_CONFLICT',
+      `Task "${taskId}" was saved by another runner; expected stored version ${expectedVersion}.`,
+    );
+    this.taskId = taskId;
+    this.expectedVersion = expectedVersion;
+  }
+}
