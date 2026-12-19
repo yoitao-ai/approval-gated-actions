@@ -44,3 +44,9 @@ jobs:
 
       - name: Replay harness crash recovery
         run: npm run demo:harness
+
+      - name: Build timeline page (separate package)
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
