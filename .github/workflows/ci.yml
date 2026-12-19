@@ -41,3 +41,6 @@ jobs:
 
       - name: Run MCP tool guard example
         run: npm run example:mcp
+
+      - name: Replay harness crash recovery
+        run: npm run demo:harness

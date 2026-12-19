@@ -31,6 +31,7 @@
     "example:mcp": "tsx examples/mcp-tool-guard.ts",
     "demo:sales": "node dist/demo/cli.js",
     "demo:sales:replay": "scripts/demo-sales.sh",
+    "demo:harness": "scripts/demo-harness.sh",
     "verify:clean": "scripts/verify-clean.sh"
   },
   "devDependencies": {

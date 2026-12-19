@@ -344,7 +344,8 @@ export class TaskRunner {
       proposalId: receipt.proposalId,
       payloadHash: receipt.payloadHash,
       replayed,
-      attempts: step.attempts,
+      // A replayed step did not call the tool in this run, so it has no attempt count to report.
+      ...(replayed ? {} : { attempts: step.attempts }),
     });
     await this.persist(state);
     return 'succeeded';
